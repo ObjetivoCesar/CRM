@@ -15,6 +15,7 @@ import { pendingMessagesQueue, conversationStates, donnaChatMessages, messageSug
 import { eq, sql, and, or, desc, inArray } from 'drizzle-orm';
 import { cortexRouter } from '../lib/donna/services/CortexRouterService';
 import { procesarMensajeActivaQR, FichaCliente } from '../lib/activaqr/brain';
+import { esNumeroPilotoActivaQR, ejecutarPilotoEnWorker } from '../lib/activaqr/piloto/adapter';
 import { transcriptionService } from '../lib/ai/TranscriptionService';
 import { whatsappService } from '../lib/whatsapp/WhatsAppService';
 import { telegramService } from '../lib/telegram/TelegramService';
@@ -573,8 +574,11 @@ async function processQueue() {
                                 console.warn(`⚠️ No se pudo cargar historial para ${chat.chatId}:`, e.message);
                             }
 
-                            const resultado = await procesarMensajeActivaQR(unifiedContent, fichaCliente, historialMsgs);
-                            console.log(`✅ ActivaQR Brain procesado para ${chat.chatId} (transferir=${resultado.transferir})`);
+                            const usarPiloto = esNumeroPilotoActivaQR(chat.chatId);
+                            const resultado = usarPiloto
+                                ? await ejecutarPilotoEnWorker(unifiedContent, fichaCliente)
+                                : await procesarMensajeActivaQR(unifiedContent, fichaCliente, historialMsgs);
+                            console.log(`✅ ${usarPiloto ? 'ActivaQR Piloto' : 'ActivaQR Brain'} procesado para ${chat.chatId} (transferir=${resultado.transferir})`);
 
                             // Reset the reactivation flag since customer replied
                              if (resultado.nuevaFicha) {

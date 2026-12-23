@@ -22,3 +22,7 @@ These defaults are optimized for AI coding agents (and humans) working on apps t
   needed. Always curl https://ai-gateway.vercel.sh/v1/models first; never trust model IDs from memory
 - For durable agent loops or untrusted code: use Workflow (pause/resume/state) + Sandbox; use Vercel MCP for secure infra access
 <!-- VERCEL BEST PRACTICES END -->
+
+## Gobierno de datos de CRM V2
+
+Al iniciar, recuerda que antes de diseñar persistencia, integrar productos o preparar cambios de base debes leer y aplicar la skill [bibliotecario-crm](../../Astra_Comercial/.agents/skills/bibliotecario-crm/SKILL.md) de Astra Comercial. Consulta inventario, contratos, consumidores y dictámenes. Si falta la skill o hay discrepancias, continúa solo en lectura para resolverlas. Sin dictamen previo APROBAR CREACIÓN para la tabla y entorno exactos queda prohibida su creación por cualquier vía, incluso en local. Revisa extensiones y migraciones antes de escribirlas. Un producto nuevo configura una línea filtrable dentro del CRM compartido. Preserva la atribución por oportunidad y las entregas de vCard por Contacto:<slug> y #ACTIVA-VCF.

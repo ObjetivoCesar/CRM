@@ -4,6 +4,7 @@ import { interactions, contacts, discoveryLeads, whatsappLogs, contactChannels, 
 import { sql, eq, and, or, gt, gte, isNull } from 'drizzle-orm';
 import { cortexRouter } from '@/lib/donna/services/CortexRouterService';
 import { whatsappService, WhatsAppCarouselCard } from '@/lib/whatsapp/WhatsAppService';
+import { esNumeroPilotoActivaQR, registrarReferenteEnFicha } from '@/lib/activaqr/piloto/adapter';
 import { getGoogleContactsService } from '@/lib/google/ContactsService';
 import { waitUntil } from '@vercel/functions';
 
@@ -522,6 +523,37 @@ export async function POST(req: Request) {
                                     messageTimestamp: new Date(),
                                     metadata: { source: 'crm_human_agent', humanPausedUntil: new Date(Date.now() + 3600000).toISOString() }
                                 }).catch(() => {});
+
+                                // Feature flag piloto: registrar referente A/B en silencio (sin abrir venta)
+                                if (esNumeroPilotoActivaQR(capturedFrom)) {
+                                    try {
+                                        const { conversationStates } = await import('@/lib/db/schema');
+                                        const [existingState] = await db.select()
+                                            .from(conversationStates)
+                                            .where(eq(conversationStates.key, capturedFrom))
+                                            .limit(1);
+                                        const parsed = existingState?.data
+                                            ? (typeof existingState.data === 'string' ? JSON.parse(existingState.data as string) : existingState.data)
+                                            : {};
+                                        const currentFicha = parsed.ficha || parsed || {};
+                                        const updatedFicha = registrarReferenteEnFicha(currentFicha, capturedFrom, {
+                                            slug: data.client.slug || capturedSlug,
+                                            nombre_negocio: data.client.empresa || data.client.nombre || capturedSlug,
+                                            seller_code: (data.client.slug || capturedSlug).toUpperCase(),
+                                        });
+                                        await db.insert(conversationStates).values({
+                                            key: capturedFrom,
+                                            data: JSON.stringify({ ficha: updatedFicha }),
+                                            updatedAt: new Date()
+                                        }).onConflictDoUpdate({
+                                            target: conversationStates.key,
+                                            set: { data: JSON.stringify({ ficha: updatedFicha }), updatedAt: new Date() }
+                                        });
+                                        console.log(`🧪 [PILOTO ACTIVAQR] Referente ${capturedSlug} registrado en silencio para ${capturedFrom}`);
+                                    } catch (pilotErr: any) {
+                                        console.warn('⚠️ [PILOTO ACTIVAQR] Error registrando referente (no fatal):', pilotErr.message);
+                                    }
+                                }
 
                                 // ── 3. ENVIAR EL .vcf ─────────────────────────────────────────
                                 // El mensaje habla en nombre del cliente (comercio/profesional)
