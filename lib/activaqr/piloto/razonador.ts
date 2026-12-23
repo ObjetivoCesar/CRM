@@ -21,6 +21,7 @@ export interface PropuestaHecho {
 }
 
 export interface DecisionTurno {
+  destinatario: 'activaqr' | 'dueno_qr';
   intenciones: string[];
   preguntas: string[];
   temas: string[];
@@ -94,6 +95,7 @@ export async function modeloCRM(systemPrompt: string, userPayload: string): Prom
 const PROMPT_RAZONADOR = `Analizas un turno de WhatsApp para Alejandra, asesora de ActivaQR en Ecuador.
 Responde ÚNICAMENTE JSON válido con esta estructura:
 {
+  "destinatario": "activaqr" | "dueno_qr",
   "intenciones": ["acciones breves"],
   "preguntas": ["dudas textuales del mensaje"],
   "temas": ["precio_contacto_digital" | "edicion" | "soporte_pago" | "reventa" | "saldo_informe"],
@@ -105,7 +107,11 @@ Responde ÚNICAMENTE JSON válido con esta estructura:
 }
 
 REGLAS CRÍTICAS:
-1. "Solo el precio", "¿cuánto cuesta?", "¿precio?" sin pedir ficha -> compromiso = "solo_precio". Nunca asumas aceptación por preguntar precio.
+0. ROUTER DE DESTINATARIO:
+   - Si expediente.estado_oportunidad === "solo_visitante" y expediente.referente_vigente tiene un comercio/persona:
+     - Usa destinatario = "dueno_qr" SOLO si el mensaje es claramente para el dueño del QR escaneado (ej. "hola César, ¿a qué hora atiendes?", "ya llegué", "me reservas cita", "dónde quedan") sin preguntar por el Contacto Digital, QR, precios ni estados.
+     - Usa destinatario = "activaqr" si pregunta "¿cuánto vale?", "¿cómo funciona?", "quiero el mío", "vi tu estado", pide información del Contacto Digital/QR/planes, o si expediente.estado_oportunidad !== "solo_visitante".
+1. "Solo el precio", "¿cuánto cuesta?", "¿cuánto vale?", "¿precio?" sin pedir ficha -> compromiso = "solo_precio". Nunca asumas aceptación por preguntar precio.
 2. "Sí, pero explícame", "¿cómo funciona?" -> compromiso = "duda_explicacion". No inicies ficha todavía.
 3. "Sí, comencemos", "quiero uno como este", "quiero el mío", "dale", o entrega datos para su ficha -> compromiso = "iniciar_ficha".
 4. compromiso = "confirmar_ficha" ÚNICAMENTE si expediente.resumen_mostrado === true y el cliente aprueba explícitamente el resumen mostrado.
@@ -164,6 +170,7 @@ export async function procesarTurnoPiloto(
 
   const rawDecision = await modelo(PROMPT_RAZONADOR, entradaRazonador);
   const decision: DecisionTurno = {
+    destinatario: rawDecision.destinatario === 'dueno_qr' ? 'dueno_qr' : 'activaqr',
     intenciones: Array.isArray(rawDecision.intenciones) ? rawDecision.intenciones : [],
     preguntas: Array.isArray(rawDecision.preguntas) ? rawDecision.preguntas : [],
     temas: Array.isArray(rawDecision.temas) ? rawDecision.temas : [],
@@ -180,6 +187,18 @@ export async function procesarTurnoPiloto(
       : [],
     memoria: String(rawDecision.memoria || ''),
   };
+
+  // Router: si el mensaje va dirigido al dueño del QR escaneado y no hay venta activa, Alejandra guarda silencio
+  if (decision.destinatario === 'dueno_qr' && caso.estado_oportunidad === 'solo_visitante') {
+    caso.traza.push({
+      turno: caso.turno,
+      autor: 'visitante',
+      mensaje: texto,
+      accion: 'router_para_dueno_qr_silencio',
+      detalle: { referente: caso.referente_vigente?.slug },
+    });
+    return { respuesta: null, decision };
+  }
 
   // Si viene de un Estado, se registra como motivo de consulta sin borrar al referente B
   if (decision.viene_de_estado) {

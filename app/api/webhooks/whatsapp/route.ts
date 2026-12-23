@@ -490,6 +490,8 @@ export async function POST(req: Request) {
 
                                 clientData = data.client; // guardamos para el log
 
+                                const esPiloto = esNumeroPilotoActivaQR(capturedFrom);
+
                                 // ── 2. ENRIQUECER CONTACTO EN CRM ─────────────────────────────
                                 if (capturedContactId) {
                                     try {
@@ -504,7 +506,7 @@ export async function POST(req: Request) {
                                             scannedAt: new Date().toISOString()
                                         };
                                         await db.update(contacts).set({
-                                            botMode: 'paused' as any,
+                                            ...(esPiloto ? {} : { botMode: 'paused' as any }),
                                             source: 'activaqr_vcard',
                                             researchData: research
                                         }).where(eq(contacts.id, capturedContactId));
@@ -514,18 +516,20 @@ export async function POST(req: Request) {
                                     }
                                 }
 
-                                // Pausa de IA 1h (non-critical)
-                                await db.insert(donnaChatMessages).values({
-                                    chatId: capturedFrom,
-                                    role: 'assistant',
-                                    content: `[Sistema] IA pausada 1h — QR de ${data.client.nombre} (Networking)`,
-                                    platform: 'whatsapp',
-                                    messageTimestamp: new Date(),
-                                    metadata: { source: 'crm_human_agent', humanPausedUntil: new Date(Date.now() + 3600000).toISOString() }
-                                }).catch(() => {});
+                                // Pausa de IA 1h (para piloto no se pausa: el Router decide si el mensaje es para el dueño o para ActivaQR)
+                                if (!esPiloto) {
+                                    await db.insert(donnaChatMessages).values({
+                                        chatId: capturedFrom,
+                                        role: 'assistant',
+                                        content: `[Sistema] IA pausada 1h — QR de ${data.client.nombre} (Networking)`,
+                                        platform: 'whatsapp',
+                                        messageTimestamp: new Date(),
+                                        metadata: { source: 'crm_human_agent', humanPausedUntil: new Date(Date.now() + 3600000).toISOString() }
+                                    }).catch(() => {});
+                                }
 
                                 // Feature flag piloto: registrar referente A/B en silencio (sin abrir venta)
-                                if (esNumeroPilotoActivaQR(capturedFrom)) {
+                                if (esPiloto) {
                                     try {
                                         const { conversationStates } = await import('@/lib/db/schema');
                                         const [existingState] = await db.select()
