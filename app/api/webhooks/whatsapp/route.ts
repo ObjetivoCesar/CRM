@@ -506,7 +506,7 @@ export async function POST(req: Request) {
                                             scannedAt: new Date().toISOString()
                                         };
                                         await db.update(contacts).set({
-                                            ...(esPiloto ? {} : { botMode: 'paused' as any }),
+                                            botMode: (esPiloto ? 'active' : 'paused') as any,
                                             source: 'activaqr_vcard',
                                             researchData: research
                                         }).where(eq(contacts.id, capturedContactId));

@@ -370,6 +370,17 @@ async function processQueue() {
                         let shouldSkipAI = botMode !== 'active' && botMode !== 'co-pilot';
                         let skipReason: string = botMode;
 
+                        // En modo piloto, el Router IA decide si responder o guardar silencio;
+                        // ignorar pausas residuales de QR anteriores para el número piloto.
+                        if (shouldSkipAI && botMode === 'paused' && esNumeroPilotoActivaQR(chat.chatId)) {
+                            console.log(`🧪 [PILOTO ACTIVAQR] Ignorando pausa previa para ${chat.chatId}; el Router IA decidirá.`);
+                            shouldSkipAI = false;
+                            skipReason = 'pilot_router_override';
+                            if (finalContactId) {
+                                await db.update(contacts).set({ botMode: 'active' } as any).where(eq(contacts.id, finalContactId)).catch(() => {});
+                            }
+                        }
+
                         // ─── AUTO-REANUDACIÓN TRAS PAUSA HUMANA (2 HORAS) ───
                         // Si el bot está pausado por intervención humana, verificar si la pausa ya expiró.
                         // La marca de expiración se guarda en el metadata del último mensaje humano (crm_human_agent).
