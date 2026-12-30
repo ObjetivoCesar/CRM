@@ -9,6 +9,8 @@ import { getGoogleContactsService } from '@/lib/google/ContactsService';
 import { waitUntil } from '@vercel/functions';
 
 export const dynamic = 'force-dynamic';
+// La función debe permanecer viva ~120s para el seguimiento con carrusel (waitUntil).
+export const maxDuration = 300;
 
 export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
@@ -563,6 +565,7 @@ export async function POST(req: Request) {
                                 // El mensaje habla en nombre del cliente (comercio/profesional)
                                 // no en nombre del sistema. "Soy X, aquí mi contacto digital."
                                 // MODO B: Usar mensaje personalizado del cliente si existe, sino fallback
+                                const qrFlowStartedAt = Date.now();
                                 let vcfCaption: string;
                                 console.log(`🔍 [MODO B] data.mensaje = "${data.mensaje}" | data.mensaje exists: ${data.mensaje !== undefined}`);
                                 if (data.mensaje) {
@@ -580,8 +583,10 @@ export async function POST(req: Request) {
                                             ? `${data.client.nombre} — ${data.client.profesion}`
                                             : `*${data.client.nombre}*`;
                                     vcfCaption =
-                                        `¡Hola! 👋 Te comparto el contacto digital de ${clientIdentifier}.\n` +
-                                        `Guárdalo para tener siempre sus datos a la mano. 🤝`;
+                                        `👋 ¡Hola, ${capturedProfileName}!\n\n` +
+                                        `Te compartimos el contacto digital de ${clientIdentifier}.\n\n` +
+                                        `📲 Toca el archivo adjunto y selecciona Guardar contacto para tener siempre a mano su número, sitio web y redes sociales.\n\n` +
+                                        `🎥 En este breve video te mostramos cómo hacerlo. 👇`;
                                 }
 
                                 // Estrategia A: Meta Cloud API (primaria — URL directa)
@@ -644,20 +649,36 @@ export async function POST(req: Request) {
                                 } else {
                                     // ── Video tutorial de cómo guardar el contacto ──────────────
                                     // Se envía solo si el .vcf llegó exitosamente.
-                                    // Espera 5 segundos para que el usuario vea primero el contacto.
-                                    await new Promise(resolve => setTimeout(resolve, 5000));
+                                    // WhatsApp no permite adjuntar documento + video en un mismo
+                                    // mensaje; se envían inmediatamente seguidos, sin caption.
                                     await whatsappService.sendMessage(
                                         capturedFrom,
                                         '',
                                         { source: 'qr_vcard_tutorial_video' },
                                         {
                                             type: 'video',
-                                            url: 'https://cesarweb.b-cdn.net/activaqr/tuto-contacto%20digital.mp4',
-                                            caption: '📱 ¿Cómo guardar el contacto en tu teléfono? ¡Mira este tutorial rápido! 👆'
+                                            url: 'https://crm-z2kv.vercel.app/Activaqr-Guardar-Contacto-V02.mp4'
                                         }
                                     ).catch(e => console.warn('⚠️ [QR_VCARD_DYNAMIC] Error enviando video tutorial:', e.message));
+                                }
 
-                                    // CTA a widget ALL (no fatal: nunca interrumpe la entrega de la vCard/video)
+                                // Google Contacts sync (fire & forget — no bloquea el flujo)
+                                const googleContacts = getGoogleContactsService();
+                                if (googleContacts) {
+                                    googleContacts.createContact(capturedFrom, capturedProfileName)
+                                        .then(res => { if (res) console.log(`✅ [GoogleContacts] Sincronizado: ${capturedFrom}`); })
+                                        .catch(e => console.error(`❌ [GoogleContacts] Error (no fatal):`, e.message));
+                                }
+
+                                // ── Seguimiento a los 2 minutos: carrusel ActivaQR con 4 CTA ──
+                                // Un carrusel es un solo mensaje de servicio; cada tarjeta abre
+                                // el mismo handoff para que cualquiera de los 4 botones active el flujo.
+                                if (vcardSent) {
+                                    const waitMs = Math.max(0, 120000 - (Date.now() - qrFlowStartedAt));
+                                    if (waitMs > 0) {
+                                        await new Promise(resolve => setTimeout(resolve, waitMs));
+                                    }
+
                                     const handoffUrl = process.env.CONSTRUCTOR_BOTS_HANDOFF_URL;
                                     const handoffToken = process.env.CONSTRUCTOR_BOTS_HANDOFF_TOKEN;
                                     if (handoffUrl && handoffToken) {
@@ -683,29 +704,51 @@ export async function POST(req: Request) {
                                             });
                                             if (handoffRes.ok) {
                                                 const handoffData = await handoffRes.json().catch(() => null);
-                                                if (typeof handoffData?.handoff_url === 'string' && handoffData.handoff_url.trim()) {
-                                                    await whatsappService.sendInteractiveCtaUrl(capturedFrom, {
-                                                        bodyText: 'Si te interesa adquirir este servicio para tu empresa, toca «Para mi empresa» y te atendemos en la web.',
-                                                        footerText: 'ActivaQR · Contacto Digital',
-                                                        buttonText: 'Para mi empresa',
-                                                        buttonUrl: handoffData.handoff_url
-                                                    });
+                                                const handoffLink = typeof handoffData?.handoff_url === 'string' ? handoffData.handoff_url.trim() : '';
+                                                if (handoffLink) {
+                                                    const baseUrl = 'https://crm-z2kv.vercel.app';
+                                                    const carouselCards: WhatsAppCarouselCard[] = [
+                                                        {
+                                                            imageUrl: `${baseUrl}/ActivaQR-carrusel-v02/01-tu-qr.png`,
+                                                            bodyText: 'Edítalo online, sin reimprimir.',
+                                                            buttonText: 'Quiero mi QR',
+                                                            buttonUrl: handoffLink
+                                                        },
+                                                        {
+                                                            imageUrl: `${baseUrl}/ActivaQR-carrusel-v02/02-contacto.png`,
+                                                            bodyText: 'Todo en un escaneo, sin apps.',
+                                                            buttonText: 'Ver cómo funciona',
+                                                            buttonUrl: handoffLink
+                                                        },
+                                                        {
+                                                            imageUrl: `${baseUrl}/ActivaQR-carrusel-v02/03-whatsapp.png`,
+                                                            bodyText: 'Gana 5% por compra con tu QR.',
+                                                            buttonText: 'Ver cashback',
+                                                            buttonUrl: handoffLink
+                                                        },
+                                                        {
+                                                            imageUrl: `${baseUrl}/ActivaQR-carrusel-v02/04-precio.png`,
+                                                            bodyText: '$35 + IVA/año. ¿Quieres vender?',
+                                                            buttonText: 'Pedir o vender',
+                                                            buttonUrl: handoffLink
+                                                        }
+                                                    ];
+                                                    await whatsappService.sendInteractiveCarousel(
+                                                        capturedFrom,
+                                                        '👋 ¿Viste lo fácil que fue guardar este contacto?\n\nEn ActivaQR creamos el tuyo con su propio QR por $35 + IVA/año.',
+                                                        carouselCards
+                                                    );
+                                                    console.log(`✅ [QR_CARRUSEL] Carrusel de 4 tarjetas enviado a ${capturedFrom}`);
+                                                } else {
+                                                    console.warn('⚠️ [QR_CARRUSEL] Handoff sin handoff_url; se omite el carrusel');
                                                 }
                                             } else {
-                                                console.warn(`⚠️ [QR_CTA] Handoff no disponible (HTTP ${handoffRes.status}); se omite el botón`);
+                                                console.warn(`⚠️ [QR_CARRUSEL] Handoff no disponible (HTTP ${handoffRes.status}); se omite el carrusel`);
                                             }
-                                        } catch {
-                                            console.warn('⚠️ [QR_CTA] Handoff/botón omitido por fallo no fatal');
+                                        } catch (err: any) {
+                                            console.warn('⚠️ [QR_CARRUSEL] Handoff/carrusel omitido por fallo no fatal:', err?.message || err);
                                         }
                                     }
-                                }
-
-                                // Google Contacts sync (fire & forget — no bloquea el flujo)
-                                const googleContacts = getGoogleContactsService();
-                                if (googleContacts) {
-                                    googleContacts.createContact(capturedFrom, capturedProfileName)
-                                        .then(res => { if (res) console.log(`✅ [GoogleContacts] Sincronizado: ${capturedFrom}`); })
-                                        .catch(e => console.error(`❌ [GoogleContacts] Error (no fatal):`, e.message));
                                 }
 
                             } catch (err: any) {
