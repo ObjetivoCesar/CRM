@@ -656,6 +656,48 @@ export async function POST(req: Request) {
                                             caption: '📱 ¿Cómo guardar el contacto en tu teléfono? ¡Mira este tutorial rápido! 👆'
                                         }
                                     ).catch(e => console.warn('⚠️ [QR_VCARD_DYNAMIC] Error enviando video tutorial:', e.message));
+
+                                    // CTA a widget ALL (no fatal: nunca interrumpe la entrega de la vCard/video)
+                                    const handoffUrl = process.env.CONSTRUCTOR_BOTS_HANDOFF_URL;
+                                    const handoffToken = process.env.CONSTRUCTOR_BOTS_HANDOFF_TOKEN;
+                                    if (handoffUrl && handoffToken) {
+                                        try {
+                                            const parsedTimeout = Number(process.env.CONSTRUCTOR_BOTS_HANDOFF_TIMEOUT_MS);
+                                            const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 4000;
+                                            const handoffRes = await fetch(handoffUrl, {
+                                                method: 'POST',
+                                                headers: {
+                                                    'Content-Type': 'application/json',
+                                                    'Authorization': `Bearer ${handoffToken}`
+                                                },
+                                                body: JSON.stringify({
+                                                    event_id: `whatsapp_qr:${messageId}`,
+                                                    client_code: data.client?.slug || capturedSlug,
+                                                    phone_e164: `+${capturedFrom}`,
+                                                    product_code: 'contacto-digital',
+                                                    source: 'whatsapp_qr',
+                                                    display_name: capturedProfileName || null,
+                                                    occurred_at: new Date().toISOString()
+                                                }),
+                                                signal: AbortSignal.timeout(timeoutMs)
+                                            });
+                                            if (handoffRes.ok) {
+                                                const handoffData = await handoffRes.json().catch(() => null);
+                                                if (typeof handoffData?.handoff_url === 'string' && handoffData.handoff_url.trim()) {
+                                                    await whatsappService.sendInteractiveCtaUrl(capturedFrom, {
+                                                        bodyText: 'Si te interesa adquirir este servicio para tu empresa, toca «Para mi empresa» y te atendemos en la web.',
+                                                        footerText: 'ActivaQR · Contacto Digital',
+                                                        buttonText: 'Para mi empresa',
+                                                        buttonUrl: handoffData.handoff_url
+                                                    });
+                                                }
+                                            } else {
+                                                console.warn(`⚠️ [QR_CTA] Handoff no disponible (HTTP ${handoffRes.status}); se omite el botón`);
+                                            }
+                                        } catch {
+                                            console.warn('⚠️ [QR_CTA] Handoff/botón omitido por fallo no fatal');
+                                        }
+                                    }
                                 }
 
                                 // Google Contacts sync (fire & forget — no bloquea el flujo)

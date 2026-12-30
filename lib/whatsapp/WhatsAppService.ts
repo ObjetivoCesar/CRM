@@ -40,7 +40,7 @@ export interface WhatsAppCarouselCard {
 }
 
 export interface WhatsAppCtaUrlOptions {
-    headerImageUrl: string;
+    headerImageUrl?: string;
     bodyText: string;
     footerText?: string;
     buttonText: string; // Máx 20 chars
@@ -433,10 +433,12 @@ export class WhatsAppService {
             type: 'interactive',
             interactive: {
                 type: 'cta_url',
-                header: {
-                    type: 'image',
-                    image: { link: options.headerImageUrl },
-                },
+                ...(options.headerImageUrl ? {
+                    header: {
+                        type: 'image',
+                        image: { link: options.headerImageUrl },
+                    },
+                } : {}),
                 body: { text: options.bodyText.slice(0, 1024) },
                 ...(options.footerText ? { footer: { text: options.footerText.slice(0, 60) } } : {}),
                 action: {
