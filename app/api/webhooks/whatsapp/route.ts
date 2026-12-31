@@ -649,8 +649,9 @@ export async function POST(req: Request) {
                                 } else {
                                     // ── Video tutorial de cómo guardar el contacto ──────────────
                                     // Se envía solo si el .vcf llegó exitosamente.
-                                    // WhatsApp no permite adjuntar documento + video en un mismo
-                                    // mensaje; se envían inmediatamente seguidos, sin caption.
+                                    // Esperamos 3s para evitar que Meta entregue el video antes
+                                    // que el .vcf y mantener el orden: .vcf + texto (👇) -> video.
+                                    await new Promise(resolve => setTimeout(resolve, 3000));
                                     await whatsappService.sendMessage(
                                         capturedFrom,
                                         '',
